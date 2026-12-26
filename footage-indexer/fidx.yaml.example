@@ -1,0 +1,112 @@
+# =====================================================================
+# fidx.yaml — configuration for footage-indexer (fidx) v0.2, local-first
+# Copy to fidx.yaml (or run `fidx init`) and edit. API keys go in .env.
+# Every key is optional; missing keys fall back to the defaults shown.
+#
+# `fidx ingest` is 100% local (ffmpeg + OpenCV + CLIP ONNX): no API key, no calls.
+# The vision API is only used by `fidx search --rerank` and `fidx tag-batch`.
+# =====================================================================
+
+provider:
+  # Vision backend for --rerank / tag-batch: gemini | openai | mock
+  vision: gemini
+  fallback_to_openai: true  # when every Gemini key/model is out of quota and OPENAI_API_KEY is set
+  rpm: 10                   # max vision requests per minute (free Gemini tier: keep 10-15)
+  timeout_sec: 120
+  max_retries: 5            # retries on 429 / 5xx / network errors (exponential backoff)
+  backoff_base_sec: 2.0
+  backoff_max_sec: 60.0
+
+  gemini:
+    # Keys: GEMINI_API_KEYS=k1,k2 (pool, rotated on HTTP 429) and/or GEMINI_API_KEY in .env
+    base_url: https://generativelanguage.googleapis.com/v1beta
+    vision_model: gemini-3.5-flash-lite   # list yours: GET /v1beta/models (old models get retired)
+    fallback_vision_models: [gemini-3.1-flash-lite, gemini-flash-lite-latest]
+
+  openai:
+    # Any OpenAI-compatible server: OpenAI, OpenRouter, Ollama, vLLM, LM Studio...
+    base_url: https://openrouter.ai/api/v1
+    vision_model: google/gemini-2.5-flash-lite
+    fallback_vision_models: []
+    json_mode: true
+
+clip:
+  # Local CLIP (ONNX via fastembed). Downloaded once (~580 MB) into cache_dir.
+  image_model: Qdrant/clip-ViT-B-32-vision
+  text_model: Qdrant/clip-ViT-B-32-text
+  cache_dir: null           # null -> $FIDX_MODEL_DIR or ~/.cache/fidx/models
+  batch_size: 32
+  threads: null             # ONNX Runtime threads (null = all cores)
+
+ingest:
+  extensions: [".mp4", ".mov", ".mkv", ".webm"]
+  workers: 4                # parallel videos (each = one ffmpeg decode)
+  min_shot: 1.5             # seconds; shorter scenes are merged into a neighbour
+  max_shot: 12.0            # seconds; longer scenes are split into equal sub-shots
+  threshold: 0.3            # ffmpeg scene score 0..1 (lower = more cuts)
+  detect_width: 320         # scene detection runs on a downscaled copy
+  frame_max_size: 512       # keyframe long side, px
+  frame_quality: 85
+  blur_threshold: 60        # Laplacian variance below this -> is_blurry
+
+search:
+  clip_weight: 0.8          # hybrid = clip_weight * clip_norm + fts_weight * bm25_norm (tagged shots)
+  fts_weight: 0.2
+  rerank_top: 16            # --rerank sends the top N (max 16) as one 4x4 grid
+  grid_tile: 256            # tile long side in the grid image, px
+
+tag:
+  shots_per_grid: 16        # tag-batch: shots per request
+  limit: 160                # default --limit (= 10 requests)
+
+# ---------------------------------------------------------------------
+# Domain taxonomy — injected into the Vision LLM system prompt.
+# Nothing here is hardcoded in Python: rewrite it for your channel.
+# Example below: general footage + handmade craft / workshop channel.
+# ---------------------------------------------------------------------
+taxonomy:
+  domain: >
+    Raw vertical footage for Vietnamese short-form videos (TikTok / Reels / Shorts)
+    about handmade craft workshops: woodworking, leather, pottery, metal, small
+    product making, plus general lifestyle B-roll.
+
+  # Vocabulary the model should prefer in tags (Vietnamese first, English second).
+  preferred_vocabulary:
+    vi: [gỗ, da thật, gốm, kim loại, xưởng, thợ thủ công, đục, mài, khoan, cưa,
+         chà nhám, đánh bóng, khâu tay, nung, sơn, lắp ráp, đóng gói, sản phẩm hoàn thiện,
+         cận tay, dụng cụ, mùn cưa, tia lửa]
+    en: [wood, leather, ceramic, metal, workshop, craftsman, chisel, grind, drill, saw,
+         sanding, polishing, hand stitching, firing, painting, assembly, packaging,
+         finished product, hands close-up, tools, sawdust, sparks]
+
+  # Craft / product actions worth naming precisely in the `action` field.
+  actions:
+    - "cắt / cưa phôi (cutting raw material)"
+    - "đục, khắc, tạo hình (carving, shaping)"
+    - "chà nhám, đánh bóng (sanding, polishing)"
+    - "khâu tay, may viền (hand stitching)"
+    - "sơn, phủ dầu, nhuộm (finishing, oiling, dyeing)"
+    - "lắp ráp, kiểm tra (assembly, inspection)"
+    - "trình bày sản phẩm hoàn thiện (product reveal)"
+
+  # What should lower quality_score (1 = unusable, 5 = hero shot).
+  low_quality_criteria:
+    - motion blur or out of focus on the main subject
+    - heavy compression artifacts, very low resolution
+    - subject cut off / badly framed, accidental floor or ceiling shots
+    - lens covered, camera shaking violently, exposure blown out or crushed
+    - frozen / duplicated frames
+
+  # What counts as a watermark vs. normal on-screen text.
+  watermark_criteria:
+    - semi-transparent channel logo, TikTok / Douyin / Kuaishou / Xiaohongshu ID or logo
+    - username handle (@...) burned into the frame, usually in a corner
+    - stock footage marks (Shutterstock, Pond5, Storyblocks...)
+  text_overlay_criteria:
+    - any burned-in subtitles, captions, titles, price tags or stickers with words
+    - (a watermark also counts as text only if it contains readable words)
+
+  extra_instructions: >
+    Describe what is physically happening; do not invent brand names.
+    description_vi must be natural Vietnamese with full diacritics.
+    Tags: 3-8 short noun/verb phrases each language, lowercase, no '#'.

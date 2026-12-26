@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+
+# Models & local caches
+.models/
+*.onnx
+*.pth
+*.pt
+*.bin
+*.npy
+*.npz
+
+# Local databases, media & outputs
+*.db
+*.sqlite
+*.sqlite3
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.jpg
+*.jpeg
+*.png
+*.webp
+_real/
+_smoke/
+_img-search/
+
+# Secrets, cookies & local config
+.env
+.env.*
+!.env.example
+cookies*.txt
+*cookie*.json
+fidx.yaml
+*.bak
